@@ -83,21 +83,52 @@ final class TavexReader: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { cont?.resume(); cont = nil }
 }
 
-func yahoo(_ sym: String, _ range: String, _ interval: String) async -> [Pt] {
-    guard let u = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(sym)?range=\(range)&interval=\(interval)") else { return [] }
-    var req = URLRequest(url: u)
-    req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-    guard let (data, _) = try? await URLSession.shared.data(for: req),
-          let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+var yahooError = ""
+
+func parseYahoo(_ data: Data) -> [Pt]? {
+    guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let res = ((j["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first,
           let ts = res["timestamp"] as? [Double],
           let q = ((res["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first,
-          let cl = q["close"] as? [Any] else { return [] }
+          let cl = q["close"] as? [Any] else { return nil }
     var out: [Pt] = []
     for (i, t) in ts.enumerated() where i < cl.count {
         if let c = cl[i] as? Double { out.append(Pt(t: Date(timeIntervalSince1970: t), v: c)) }
     }
     return out
+}
+
+func yahoo(_ sym: String, _ range: String, _ interval: String) async -> [Pt] {
+    for host in ["query1", "query2"] {
+        guard let u = URL(string: "https://\(host).finance.yahoo.com/v8/finance/chart/\(sym)?range=\(range)&interval=\(interval)") else { continue }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 20
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let code = (resp as? HTTPURLResponse)?.statusCode, code != 200 {
+                yahooError = "Yahoo returned HTTP \(code)"
+                continue
+            }
+            guard let pts = parseYahoo(data), pts.count > 1 else {
+                yahooError = "Yahoo sent no data for \(sym)"
+                continue
+            }
+            return pts
+        } catch {
+            yahooError = "network error: \(error.localizedDescription)"
+        }
+    }
+    return []
+}
+
+func usdToEur() async -> Double? {
+    guard let u = URL(string: "https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR"),
+          let (d, _) = try? await URLSession.shared.data(from: u),
+          let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let r = (j["rates"] as? [String: Any])?["EUR"] as? Double else { return nil }
+    return r
 }
 
 @MainActor
@@ -108,18 +139,28 @@ final class Store: ObservableObject {
     @Published var detailPeriod: Period = .w { didSet { Task { await loadDetail() } } }
     @Published var detailGold = false { didSet { Task { await loadDetail() } } }
     @Published var detail: [Pt] = []
+    @Published var chartNote = ""
+    @Published var detailNote = ""
     @Published var status = ""
     @Published var updated: Date?
+    private var snaps: [Pt] = []
     private let reader = TavexReader()
 
     init() {
         if let d = UserDefaults.standard.data(forKey: "holdings"),
            let h = try? JSONDecoder().decode([Holding].self, from: d) { holdings = h }
+        if let a = UserDefaults.standard.array(forKey: "snaps") as? [[Double]] {
+            snaps = a.compactMap { $0.count == 2 ? Pt(t: Date(timeIntervalSince1970: $0[0]), v: $0[1]) : nil }
+        }
         Task { await refresh() }
     }
 
     private func save() {
         if let d = try? JSONEncoder().encode(holdings) { UserDefaults.standard.set(d, forKey: "holdings") }
+    }
+
+    private func saveSnaps() {
+        UserDefaults.standard.set(snaps.map { [$0.t.timeIntervalSince1970, $0.v] }, forKey: "snaps")
     }
 
     var priced: [Holding] { holdings.filter { $0.value != nil } }
@@ -140,18 +181,31 @@ final class Store: ObservableObject {
         }
         updated = Date()
         status = failed > 0 ? "Couldn’t read the Tavex price for \(failed) holding(s). Showing the last saved price." : ""
+        if total > 0, snaps.last.map({ Date().timeIntervalSince($0.t) > 300 }) ?? true {
+            snaps.append(Pt(t: Date(), v: total))
+            if snaps.count > 1500 { snaps.removeFirst(snaps.count - 1500) }
+            saveSnaps()
+        }
         await loadChart()
         await loadDetail()
     }
 
     func eurGram(_ p: Period) async -> [Pt] {
         let (r, iv) = p.query
-        async let a = yahoo("XAUUSD=X", r, iv)
-        async let b = yahoo("EURUSD=X", r, iv)
-        let gold = await a, fx = await b
+        var gold: [Pt] = []
+        for sym in ["XAUUSD=X", "GC=F"] {
+            gold = await yahoo(sym, r, iv)
+            if !gold.isEmpty { break }
+        }
+        guard !gold.isEmpty else { return [] }
+        var fx = await yahoo("EURUSD=X", r, iv)
+        if fx.isEmpty, let eurPerUsd = await usdToEur(), eurPerUsd > 0 {
+            fx = [Pt(t: gold[0].t, v: 1 / eurPerUsd)]
+        }
+        guard !fx.isEmpty else { return [] }
         var out: [Pt] = []
         var j = 0
-        var rate = fx.first?.v ?? 0
+        var rate = fx[0].v
         for q in gold {
             while j < fx.count && fx[j].t <= q.t { rate = fx[j].v; j += 1 }
             if rate > 0 { out.append(Pt(t: q.t, v: q.v / rate / 31.1034768)) }
@@ -159,15 +213,42 @@ final class Store: ObservableObject {
         return out
     }
 
-    func portfolio(_ p: Period) async -> [Pt] {
+    func portfolio(_ p: Period) async -> ([Pt], String) {
         let g = priced.reduce(0) { $0 + $1.grams }
-        guard g > 0, total > 0 else { return [] }
+        guard g > 0, total > 0 else { return ([], "Add a holding and wait for its Tavex price to load.") }
         let e = await eurGram(p)
-        guard let last = e.last else { return [] }
-        let k = total / (g * last.v)
-        return e.map { Pt(t: $0.t, v: $0.v * g * k) }
+        if let last = e.last {
+            let k = total / (g * last.v)
+            return (e.map { Pt(t: $0.t, v: $0.v * g * k) }, "")
+        }
+        let days: Double
+        switch p {
+        case .d: days = 1
+        case .w: days = 7
+        case .m: days = 30
+        case .y: days = 365
+        case .all: days = 36500
+        }
+        let cutoff = Date().addingTimeInterval(-days * 86400)
+        let saved = snaps.filter { $0.t >= cutoff }
+        return (saved, "Gold price history couldn’t be loaded (\(yahooError)). Showing your saved values instead; the line builds up each time you open the app.")
     }
 
-    func loadChart() async { chart = await portfolio(period) }
-    func loadDetail() async { detail = detailGold ? await eurGram(detailPeriod) : await portfolio(detailPeriod) }
+    func loadChart() async {
+        let r = await portfolio(period)
+        chart = r.0
+        chartNote = r.1
+    }
+
+    func loadDetail() async {
+        if detailGold {
+            let e = await eurGram(detailPeriod)
+            detail = e
+            detailNote = e.isEmpty ? "Gold price history couldn’t be loaded (\(yahooError)). Pull down to try again." : ""
+        } else {
+            let r = await portfolio(detailPeriod)
+            detail = r.0
+            detailNote = r.1
+        }
+    }
 }
