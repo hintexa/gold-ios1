@@ -67,8 +67,8 @@ struct PortfolioView: View {
     var chartBlock: some View {
         Group {
             if s.chart.count > 1 { LineChart(pts: s.chart).frame(height: 150) }
-            else { Text(s.holdings.isEmpty ? "Add a holding to see the chart" : "Loading chart…")
-                    .font(.footnote).foregroundColor(.gray).frame(maxWidth: .infinity, minHeight: 150) }
+            else { Text(s.holdings.isEmpty ? "Add a holding to see the chart" : (s.chartNote.isEmpty ? "Loading chart…" : s.chartNote))
+                    .font(.footnote).foregroundColor(.gray).multilineTextAlignment(.center).padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 150) }
         }
     }
 
@@ -289,7 +289,7 @@ struct DetailChartView: View {
                             .font(.footnote).foregroundColor(.gray)
                     }
 
-                    DetailChart(pts: s.detail, period: s.detailPeriod, touch: $touch).frame(height: 320)
+                    DetailChart(pts: s.detail, period: s.detailPeriod, note: s.detailNote, touch: $touch).frame(height: 320)
                     PeriodBar(sel: $s.detailPeriod)
 
                     HStack(spacing: 8) {
@@ -312,11 +312,12 @@ struct DetailChartView: View {
 struct DetailChart: View {
     let pts: [Pt]
     let period: Period
+    let note: String
     @Binding var touch: Pt?
 
     var body: some View {
         if pts.count < 2 {
-            Text("No data yet").font(.footnote).foregroundColor(.gray).frame(maxWidth: .infinity, minHeight: 320)
+            Text(note.isEmpty ? "Loading…" : note).font(.footnote).foregroundColor(.gray).multilineTextAlignment(.center).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 320)
         } else {
             let vs = pts.map { $0.v }
             let lo = vs.min() ?? 0, hi = vs.max() ?? 1
