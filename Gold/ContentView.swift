@@ -4,9 +4,32 @@ let up = Color(red: 0.13, green: 0.77, blue: 0.55)
 let down = Color(red: 0.94, green: 0.38, blue: 0.43)
 let card = Color(red: 0.10, green: 0.11, blue: 0.14)
 let bg = Color(red: 0.06, green: 0.07, blue: 0.09)
+let gold = Color(red: 0.96, green: 0.69, blue: 0.15)
 
-func eur(_ v: Double) -> String { v.formatted(.currency(code: "EUR")) }
-func signed(_ v: Double) -> String { (v >= 0 ? "+" : "") + eur(v) }
+struct Poly: Shape {
+    let pts: [CGPoint]
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + pts[0].x * r.width, y: r.minY + pts[0].y * r.height))
+        for q in pts.dropFirst() { p.addLine(to: CGPoint(x: r.minX + q.x * r.width, y: r.minY + q.y * r.height)) }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Flat three-tone gold bar, the same mark as the app icon.
+struct LogoMark: View {
+    var body: some View {
+        ZStack {
+            Poly(pts: [CGPoint(x: 0, y: 0.3235), CGPoint(x: 0.7778, y: 0.3235), CGPoint(x: 0.6944, y: 1), CGPoint(x: 0.0833, y: 1)])
+                .fill(Color(red: 0.96, green: 0.69, blue: 0.15))
+            Poly(pts: [CGPoint(x: 0.7778, y: 0.3235), CGPoint(x: 1, y: 0), CGPoint(x: 0.9167, y: 0.6765), CGPoint(x: 0.6944, y: 1)])
+                .fill(Color(red: 0.79, green: 0.54, blue: 0.07))
+            Poly(pts: [CGPoint(x: 0, y: 0.3235), CGPoint(x: 0.7778, y: 0.3235), CGPoint(x: 1, y: 0), CGPoint(x: 0.2222, y: 0)])
+                .fill(Color(red: 1, green: 0.84, blue: 0.43))
+        }
+    }
+}
 
 struct ContentView: View {
     var body: some View {
@@ -14,7 +37,7 @@ struct ContentView: View {
             PortfolioView().tabItem { Label("Portfolio", systemImage: "chart.pie.fill") }
             DetailChartView().tabItem { Label("Charts", systemImage: "chart.xyaxis.line") }
         }
-        .tint(up)
+        .tint(gold)
     }
 }
 
@@ -47,10 +70,13 @@ struct PortfolioView: View {
     var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Portfolio").font(.headline)
+                HStack(spacing: 8) {
+                    LogoMark().frame(width: 34, height: 21)
+                    Text("Gold").font(.system(size: 18, weight: .bold))
+                }
                 Spacer()
                 Button { adding = true } label: {
-                    Image(systemName: "plus").frame(width: 34, height: 34).background(card).clipShape(Circle())
+                    Image(systemName: "plus").foregroundColor(gold).frame(width: 34, height: 34).background(card).clipShape(Circle())
                 }
             }.padding(.top, 8)
             Text("Total value").font(.footnote).foregroundColor(.gray).padding(.top, 10)
