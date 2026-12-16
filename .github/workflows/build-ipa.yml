@@ -1,0 +1,18 @@
+name: Build IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: |
+          xcodebuild -project Gold.xcodeproj -scheme Gold -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Gold.app Payload/
+          zip -r Gold.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gold-ipa
+          path: Gold.ipa
