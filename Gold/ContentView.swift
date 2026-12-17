@@ -6,6 +6,9 @@ let card = Color(red: 0.10, green: 0.11, blue: 0.14)
 let bg = Color(red: 0.06, green: 0.07, blue: 0.09)
 let gold = Color(red: 0.96, green: 0.69, blue: 0.15)
 
+func eur(_ v: Double) -> String { v.formatted(.currency(code: "EUR")) }
+func signed(_ v: Double) -> String { (v >= 0 ? "+" : "") + eur(v) }
+
 struct Poly: Shape {
     let pts: [CGPoint]
     func path(in r: CGRect) -> Path {
