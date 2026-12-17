@@ -12,7 +12,9 @@ workflows:
         script: xcodegen generate
       - name: Build unsigned IPA
         script: |
+          set -eo pipefail
           xcodebuild -project Gold.xcodeproj -scheme Gold -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          test -f build/Build/Products/Release-iphoneos/Gold.app/Gold
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Gold.app Payload/
           zip -r Gold.ipa Payload
